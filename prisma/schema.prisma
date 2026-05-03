@@ -1,0 +1,26 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model Restaurant {
+  id               String                             @id @default(uuid())
+  name             String
+  description      String?
+  image            String?
+  ownerId          String                             @unique
+  phone            String
+  isVerified       Boolean                            @default(false)
+  location         Unsupported("public.geometry(Point,4326)")
+  formattedAddress String?
+  isOpen           Boolean                            @default(false)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([location], type: Gist)
+}
