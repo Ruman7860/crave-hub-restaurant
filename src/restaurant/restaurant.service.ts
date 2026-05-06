@@ -4,10 +4,10 @@ import {
   ForbiddenException,
   Injectable,
   InternalServerErrorException,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { JwtService } from '@nestjs/jwt';
 import { randomUUID } from 'crypto';
 import { PrismaService } from 'prisma/prisma.service';
 import { Prisma } from '../../generated/prisma/client';
@@ -32,7 +32,7 @@ type RestaurantRow = {
   id: string;
   name: string;
   description: string | null;
-  image: string | null;
+  images: string[];
   ownerId: string;
   phone: string;
   isVerified: boolean;
@@ -59,16 +59,17 @@ type RestaurantResponse = Omit<
 
 @Injectable()
 export class RestaurantService {
+  private readonly logger = new Logger(RestaurantService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly configService: ConfigService,
-    private readonly jwtService: JwtService,
-  ) {}
+  ) { }
 
   async create(
     user: AuthUser,
     dto: CreateRestaurantDto,
-    file?: UploadedFile,
+    files: UploadedFile[],
     authorization?: string,
   ) {
     const existingRestaurant = await this.findByOwnerId(user.id);
@@ -77,11 +78,13 @@ export class RestaurantService {
       throw new ConflictException('Seller already has a restaurant');
     }
 
-    const image = file
-      ? await this.uploadRestaurantImage(file, authorization, dto.name)
-      : dto.image;
+    const restaurantId = randomUUID();
+
+    const imagesMetadata = files.length
+      ? await this.uploadRestaurantImages(files, user.id, restaurantId, authorization)
+      : [];
+
     const location = this.buildLocation(dto);
-    const id = randomUUID();
 
     try {
       const [restaurant] = await this.prisma.$queryRaw<RestaurantRow[]>`
@@ -89,7 +92,6 @@ export class RestaurantService {
           "id",
           "name",
           "description",
-          "image",
           "ownerId",
           "phone",
           "location",
@@ -99,10 +101,9 @@ export class RestaurantService {
           "updatedAt"
         )
         VALUES (
-          ${id},
+          ${restaurantId},
           ${dto.name},
           ${dto.description ?? null},
-          ${image ?? null},
           ${user.id},
           ${dto.phone},
           ST_SetSRID(ST_MakePoint(${location.longitude}, ${location.latitude}), 4326),
@@ -114,7 +115,25 @@ export class RestaurantService {
         RETURNING ${this.restaurantSelectSql()};
       `;
 
-      return this.toRestaurantResponse(restaurant);
+      if (imagesMetadata.length > 0) {
+        await this.prisma.restaurantImage.createMany({
+          data: imagesMetadata.map((i) => ({
+            id: i.imageId,
+            restaurantId,
+            s3Key: i.s3Key,
+            fileName: i.fileName,
+            mimeType: i.mimeType,
+            size: i.size,
+          })),
+        });
+      }
+
+      restaurant.images = imagesMetadata.map((i) => i.s3Key);
+
+      return this.withPresignedImages(
+        this.toRestaurantResponse(restaurant),
+        authorization,
+      );
     } catch (error) {
       if (this.isUniqueConstraintError(error)) {
         throw new ConflictException('Seller already has a restaurant');
@@ -124,49 +143,32 @@ export class RestaurantService {
     }
   }
 
-  async findAll(query: RestaurantQueryDto) {
+  async findAll(query: RestaurantQueryDto, authorization?: string) {
     const referencePoint = this.resolveReferencePoint(query);
 
     const restaurants = referencePoint
       ? await this.findRestaurantsNearPoint(query, referencePoint)
       : await this.findRestaurants(query);
 
-    return restaurants.map((restaurant) =>
-      this.toRestaurantResponse(restaurant),
+    const responses = restaurants.map((r) => this.toRestaurantResponse(r));
+
+    return Promise.all(
+      responses.map((r) => this.withPresignedImages(r, authorization)),
     );
   }
 
-  async findMine(user: AuthUser) {
-    if (user.restaurantId) {
-      const restaurant = await this.findById(user.restaurantId);
-      if (!restaurant) {
-        throw new NotFoundException('Restaurant not found');
-      }
-      return restaurant;
-    }
-
-    const restaurant = await this.findByOwnerId(user.id);
+  async findMine(user: AuthUser, authorization?: string) {
+    const restaurant = await this.findByOwnerId(user.id, authorization);
 
     if (!restaurant) {
       throw new NotFoundException('Restaurant not found');
     }
 
-    const payload = { ...user, restaurantId: restaurant.id };
-    // `exp` and `iat` will be included in `user` from the previous token if we just spread it,
-    // but JwtService.signAsync by default adds its own if not provided, or uses what's there.
-    // If the original token had them, they might conflict or be preserved. Let's omit them to be safe.
-    const { iat, exp, ...cleanPayload } = payload as any;
-
-    const token = await this.jwtService.signAsync(cleanPayload);
-
-    return {
-      restaurant,
-      accessToken: token,
-    };
+    return restaurant;
   }
 
-  async findOne(id: string) {
-    const restaurant = await this.findById(id);
+  async findOne(id: string, authorization?: string) {
+    const restaurant = await this.findById(id, authorization);
 
     if (!restaurant) {
       throw new NotFoundException('Restaurant not found');
@@ -179,18 +181,20 @@ export class RestaurantService {
     id: string,
     user: AuthUser,
     dto: UpdateRestaurantDto,
-    file?: UploadedFile,
+    files: UploadedFile[],
     authorization?: string,
   ) {
-    const restaurant = await this.findOne(id);
+    const restaurant = await this.findOne(id, authorization);
 
     if (restaurant.ownerId !== user.id) {
       throw new ForbiddenException('You can only update your own restaurant');
     }
 
-    const image = file
-      ? await this.uploadRestaurantImage(file, authorization, dto.name)
-      : dto.image;
+    // Upload new images
+    const imagesMetadata = files.length
+      ? await this.uploadRestaurantImages(files, user.id, id, authorization)
+      : [];
+
     const location = this.hasLocationUpdate(dto)
       ? this.buildLocation(dto, restaurant.location)
       : undefined;
@@ -201,7 +205,6 @@ export class RestaurantService {
           SET
             "name" = COALESCE(${dto.name ?? null}, "name"),
             "description" = COALESCE(${dto.description ?? null}, "description"),
-            "image" = COALESCE(${image ?? null}, "image"),
             "phone" = COALESCE(${dto.phone ?? null}, "phone"),
             "location" = ST_SetSRID(ST_MakePoint(${location.longitude}, ${location.latitude}), 4326),
             "formattedAddress" = ${location.formattedAddress ?? null},
@@ -215,7 +218,6 @@ export class RestaurantService {
           SET
             "name" = COALESCE(${dto.name ?? null}, "name"),
             "description" = COALESCE(${dto.description ?? null}, "description"),
-            "image" = COALESCE(${image ?? null}, "image"),
             "phone" = COALESCE(${dto.phone ?? null}, "phone"),
             "isOpen" = COALESCE(${dto.isOpen ?? null}, "isOpen"),
             "updatedAt" = NOW()
@@ -223,7 +225,24 @@ export class RestaurantService {
           RETURNING ${this.restaurantSelectSql()};
         `;
 
-    return this.toRestaurantResponse(updatedRestaurant);
+    if (imagesMetadata.length > 0) {
+      await this.prisma.restaurantImage.createMany({
+        data: imagesMetadata.map((i) => ({
+          id: i.imageId,
+          restaurantId: id,
+          s3Key: i.s3Key,
+          fileName: i.fileName,
+          mimeType: i.mimeType,
+          size: i.size,
+        })),
+      });
+      updatedRestaurant.images = [...(updatedRestaurant.images ?? []), ...imagesMetadata.map((i) => i.s3Key)];
+    }
+
+    return this.withPresignedImages(
+      this.toRestaurantResponse(updatedRestaurant),
+      authorization,
+    );
   }
 
   async remove(id: string, user: AuthUser) {
@@ -240,6 +259,8 @@ export class RestaurantService {
 
     return { message: 'Restaurant deleted successfully' };
   }
+
+  // ─── Location helpers ─────────────────────────────────────────────────────
 
   private buildLocation(
     dto: RestaurantLocationPayload,
@@ -271,17 +292,16 @@ export class RestaurantService {
   }
 
   private resolveReferencePoint(query: RestaurantQueryDto): GeoPoint | null {
-    const hasLatitude = query.latitude !== undefined;
-    const hasLongitude = query.longitude !== undefined;
     const hasGeoQuery =
-      hasLatitude || hasLongitude || query.radiusKm !== undefined;
+      query.latitude !== undefined ||
+      query.longitude !== undefined ||
+      query.radiusKm !== undefined;
 
     if (!hasGeoQuery) {
       return null;
     }
 
-    const latitude = query.latitude;
-    const longitude = query.longitude;
+    const { latitude, longitude } = query;
 
     if (latitude === undefined || longitude === undefined) {
       throw new BadRequestException(
@@ -290,20 +310,17 @@ export class RestaurantService {
     }
 
     if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
-      throw new BadRequestException(
-        'Valid latitude and longitude are required',
-      );
+      throw new BadRequestException('Valid latitude and longitude are required');
     }
 
     if (query.radiusKm !== undefined && query.radiusKm <= 0) {
       throw new BadRequestException('radiusKm must be greater than 0');
     }
 
-    return {
-      latitude,
-      longitude,
-    };
+    return { latitude, longitude };
   }
+
+  // ─── Query helpers ────────────────────────────────────────────────────────
 
   private findRestaurants(query: RestaurantQueryDto) {
     return query.isOpen === undefined
@@ -366,24 +383,48 @@ export class RestaurantService {
         `;
   }
 
+  // ─── Upload helpers ───────────────────────────────────────────────────────
+
+  /**
+   * Uploads multiple files in parallel and returns their metadata.
+   */
+  private async uploadRestaurantImages(
+    files: UploadedFile[],
+    userId: string,
+    restaurantId: string,
+    authorization?: string,
+  ) {
+    return Promise.all(
+      files.map((file) =>
+        this.uploadRestaurantImage(file, userId, restaurantId, authorization),
+      ),
+    );
+  }
+
+  /**
+   * Uploads a single file to utils-service and returns the metadata for the DB.
+   */
   private async uploadRestaurantImage(
     file: UploadedFile,
+    userId: string,
+    restaurantId: string,
     authorization?: string,
-    restaurantName?: string,
   ) {
     const uploadUrl = this.resolveUploadUrl();
     const formData = new FormData();
-    const fileBlob = new Blob([file.buffer as BlobPart], {
-      type: file.mimetype,
-    });
+    const fileBlob = new Blob([file.buffer as BlobPart], { type: file.mimetype });
+
+    const imageId = randomUUID();
+    const extMatch = file.originalname?.match(/\.([^.]+)$/);
+    const ext = extMatch ? `.${extMatch[1].toLowerCase()}` : '';
+    const key = `${userId}/restaurants/${restaurantId}/images/${imageId}${ext}`;
 
     formData.append('file', fileBlob, file.originalname);
-    formData.append('folder', 'restaurants');
-    formData.append('makePublic', 'true');
+    formData.append('key', key);
 
-    if (restaurantName) {
-      formData.append('fileName', restaurantName);
-    }
+    const storageProvider =
+      this.configService.get<string>('FILE_STORAGE_PROVIDER') ?? 'firebase';
+    formData.append('provider', storageProvider);
 
     const response = await fetch(uploadUrl, {
       method: 'POST',
@@ -392,9 +433,8 @@ export class RestaurantService {
     });
 
     if (!response.ok) {
-      throw new InternalServerErrorException(
-        'Failed to upload restaurant image',
-      );
+      this.logger.error(`Upload failed: ${response.status} ${response.statusText}`);
+      throw new InternalServerErrorException('Failed to upload restaurant image');
     }
 
     const result = (await response.json()) as { url?: string };
@@ -405,7 +445,13 @@ export class RestaurantService {
       );
     }
 
-    return result.url;
+    return {
+      imageId,
+      s3Key: result.url,
+      fileName: file.originalname,
+      mimeType: file.mimetype,
+      size: file.size,
+    };
   }
 
   private resolveUploadUrl() {
@@ -419,10 +465,67 @@ export class RestaurantService {
 
     const utilsServiceUrl =
       this.configService.get<string>('UTILS_SERVICE_URL') ??
-      'http://localhost:4002';
+      'http://localhost:4001';
 
     return `${utilsServiceUrl.replace(/\/$/, '')}/api/files/upload`;
   }
+
+  // ─── Presigned URL helpers ────────────────────────────────────────────────
+
+  /**
+   * Replaces any s3:// URIs in the images array with fresh presigned HTTPS URLs.
+   * Firebase or plain HTTP URLs pass through unchanged.
+   */
+  private async withPresignedImages(
+    restaurant: RestaurantResponse,
+    authorization?: string,
+  ): Promise<RestaurantResponse> {
+    const images = await Promise.all(
+      (restaurant.images ?? []).map((url) =>
+        url.startsWith('s3://')
+          ? this.resolveS3PresignedUrl(url, authorization)
+          : url,
+      ),
+    );
+
+    return { ...restaurant, images };
+  }
+
+  private async resolveS3PresignedUrl(
+    s3Uri: string,
+    authorization?: string,
+  ): Promise<string> {
+    const presignEndpoint = this.buildPresignEndpoint(s3Uri);
+
+    try {
+      const response = await fetch(presignEndpoint, {
+        headers: authorization ? { Authorization: authorization } : {},
+      });
+
+      if (!response.ok) {
+        this.logger.warn(
+          `Pre-sign request failed (${response.status}); returning raw S3 URI`,
+        );
+        return s3Uri;
+      }
+
+      const result = (await response.json()) as { url?: string };
+      return result.url ?? s3Uri;
+    } catch {
+      this.logger.warn('Pre-sign request threw; returning raw S3 URI');
+      return s3Uri;
+    }
+  }
+
+  private buildPresignEndpoint(key: string, expiresIn = 86400): string {
+    const utilsServiceUrl =
+      this.configService.get<string>('UTILS_SERVICE_URL') ??
+      'http://localhost:4001';
+    const base = utilsServiceUrl.replace(/\/$/, '');
+    return `${base}/api/files/presign?key=${encodeURIComponent(key)}&expiresIn=${expiresIn}`;
+  }
+
+  // ─── DB helpers ───────────────────────────────────────────────────────────
 
   private isUniqueConstraintError(error: unknown) {
     const prismaRawError = error as { code?: string; meta?: { code?: string } };
@@ -440,7 +543,11 @@ export class RestaurantService {
       "id",
       "name",
       "description",
-      "image",
+      (
+        SELECT COALESCE(ARRAY_AGG("s3Key"), '{}')
+        FROM "RestaurantImage"
+        WHERE "RestaurantImage"."restaurantId" = "Restaurant"."id"
+      ) AS "images",
       "ownerId",
       "phone",
       "isVerified",
@@ -450,20 +557,19 @@ export class RestaurantService {
       "updatedAt",
       ST_Y("location"::geometry) AS "latitude",
       ST_X("location"::geometry) AS "longitude",
-      ${
-        referencePoint
-          ? Prisma.sql`
+      ${referencePoint
+        ? Prisma.sql`
               ST_Distance(
                 "location"::geography,
                 ST_SetSRID(ST_MakePoint(${referencePoint.longitude}, ${referencePoint.latitude}), 4326)::geography
               ) AS "distanceMeters"
             `
-          : Prisma.sql`NULL::double precision AS "distanceMeters"`
+        : Prisma.sql`NULL::double precision AS "distanceMeters"`
       }
     `;
   }
 
-  private async findById(id: string) {
+  private async findById(id: string, authorization?: string) {
     const [restaurant] = await this.prisma.$queryRaw<RestaurantRow[]>`
       SELECT ${this.restaurantSelectSql()}
       FROM "Restaurant"
@@ -471,10 +577,12 @@ export class RestaurantService {
       LIMIT 1;
     `;
 
-    return restaurant ? this.toRestaurantResponse(restaurant) : null;
+    return restaurant
+      ? this.withPresignedImages(this.toRestaurantResponse(restaurant), authorization)
+      : null;
   }
 
-  private async findByOwnerId(ownerId: string) {
+  private async findByOwnerId(ownerId: string, authorization?: string) {
     const [restaurant] = await this.prisma.$queryRaw<RestaurantRow[]>`
       SELECT ${this.restaurantSelectSql()}
       FROM "Restaurant"
@@ -482,7 +590,9 @@ export class RestaurantService {
       LIMIT 1;
     `;
 
-    return restaurant ? this.toRestaurantResponse(restaurant) : null;
+    return restaurant
+      ? this.withPresignedImages(this.toRestaurantResponse(restaurant), authorization)
+      : null;
   }
 
   private toRestaurantResponse(row: RestaurantRow): RestaurantResponse {

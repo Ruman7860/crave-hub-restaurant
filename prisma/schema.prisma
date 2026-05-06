@@ -1,17 +1,19 @@
 generator client {
   provider = "prisma-client"
   output   = "../generated/prisma"
+  previewFeatures = ["multiSchema"]
 }
 
 datasource db {
   provider = "postgresql"
+  schemas  = ["public", "restaurant"]
 }
 
 model Restaurant {
   id               String                             @id @default(uuid())
   name             String
   description      String?
-  image            String?
+  images           RestaurantImage[]
   ownerId          String                             @unique
   phone            String
   isVerified       Boolean                            @default(false)
@@ -23,4 +25,22 @@ model Restaurant {
   updatedAt DateTime @updatedAt
 
   @@index([location], type: Gist)
+  @@schema("restaurant")
+}
+
+model RestaurantImage {
+  id           String   @id @default(uuid())
+  restaurantId String
+
+  s3Key        String
+  fileName     String?
+  mimeType     String?
+  size         Int?
+
+  restaurant Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+
+  @@index([restaurantId])
+  @@schema("restaurant")
 }
