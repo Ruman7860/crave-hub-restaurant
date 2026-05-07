@@ -1,25 +1,27 @@
 generator client {
-  provider = "prisma-client"
-  output   = "../generated/prisma"
+  provider        = "prisma-client"
+  output          = "../generated/prisma"
   previewFeatures = ["multiSchema"]
 }
 
 datasource db {
   provider = "postgresql"
-  schemas  = ["public", "restaurant"]
+  schemas  = ["restaurant"]
 }
 
 model Restaurant {
-  id               String                             @id @default(uuid())
+  id               String                                     @id @default(uuid())
   name             String
   description      String?
   images           RestaurantImage[]
-  ownerId          String                             @unique
+  menuItems        MenuItem[]
+  menuCategory     MenuCategory[]
+  ownerId          String                                     @unique
   phone            String
-  isVerified       Boolean                            @default(false)
+  isVerified       Boolean                                    @default(false)
   location         Unsupported("public.geometry(Point,4326)")
   formattedAddress String?
-  isOpen           Boolean                            @default(false)
+  isOpen           Boolean                                    @default(false)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -29,18 +31,72 @@ model Restaurant {
 }
 
 model RestaurantImage {
-  id           String   @id @default(uuid())
+  id           String @id @default(uuid())
   restaurantId String
 
-  s3Key        String
-  fileName     String?
-  mimeType     String?
-  size         Int?
+  s3Key    String
+  fileName String?
+  mimeType String?
+  size     Int?
 
   restaurant Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
 
   createdAt DateTime @default(now())
 
   @@index([restaurantId])
+  @@schema("restaurant")
+}
+
+model MenuCategory {
+  id String @id @default(uuid())
+
+  restaurantId String
+
+  name        String
+  description String?
+
+  displayOrder Int @default(0)
+
+  restaurant Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+
+  menuItems MenuItem[]
+
+  createdAt DateTime @default(now())
+
+  @@index([restaurantId])
+  @@schema("restaurant")
+}
+
+// MenuItem
+model MenuItem {
+  id String @id @default(uuid())
+
+  restaurantId String
+  categoryId   String?
+
+  name        String
+  description String?
+
+  image String? // currently only image is allowed.
+
+  price           Decimal  @db.Decimal(10, 2)
+  discountedPrice Decimal? @db.Decimal(10, 2)
+
+  isAvailable Boolean @default(true)
+
+  isVeg        Boolean?
+  isBestseller Boolean  @default(false)
+
+  displayOrder Int @default(0)
+
+  restaurant Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+
+  category MenuCategory? @relation(fields: [categoryId], references: [id])
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([restaurantId])
+  @@index([categoryId])
   @@schema("restaurant")
 }

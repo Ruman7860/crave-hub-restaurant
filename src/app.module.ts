@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
 import { RestaurantModule } from './restaurant/restaurant.module';
+import { MenuModule } from './menu/menu.module';
 import { JwtStrategy } from './common/strategies/jwt.strategy';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { PrismaModule } from 'prisma/prisma.module';
@@ -23,6 +24,7 @@ import { JwtModule } from '@nestjs/jwt';
     }),
     PrismaModule,
     RestaurantModule,
+    MenuModule,
   ],
   controllers: [AppController],
   providers: [AppService, JwtStrategy],
