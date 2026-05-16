@@ -16,6 +16,7 @@ model Restaurant {
   images           RestaurantImage[]
   menuItems        MenuItem[]
   menuCategory     MenuCategory[]
+  Cart             Cart[]
   ownerId          String                                     @unique
   phone            String
   isVerified       Boolean                                    @default(false)
@@ -93,10 +94,69 @@ model MenuItem {
 
   category MenuCategory? @relation(fields: [categoryId], references: [id])
 
+  cartItems CartItem[]
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   @@index([restaurantId])
   @@index([categoryId])
+  @@schema("restaurant")
+}
+
+// CART 
+model Cart {
+  id String @id @default(uuid())
+
+  userId String
+
+  restaurantId String
+
+  restaurant Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+
+  items CartItem[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([userId, restaurantId])
+  @@index([userId])
+  @@index([restaurantId])
+  @@schema("restaurant")
+}
+
+model CartItem {
+  id String @id @default(uuid())
+
+  cartId String
+
+  menuItemId String
+
+  quantity Int @default(1)
+
+  /**
+   * Snapshot values
+   * Important because menu prices can change later
+   */
+  itemName String
+
+  itemImage String?
+
+  price Decimal @db.Decimal(10, 2)
+
+  discountedPrice Decimal? @db.Decimal(10, 2)
+
+  isVeg Boolean?
+
+  cart Cart @relation(fields: [cartId], references: [id], onDelete: Cascade)
+
+  menuItem MenuItem @relation(fields: [menuItemId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([cartId, menuItemId])
+  @@index([cartId])
+  @@index([menuItemId])
   @@schema("restaurant")
 }
