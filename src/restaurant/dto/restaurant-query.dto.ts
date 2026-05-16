@@ -35,4 +35,7 @@ export class RestaurantQueryDto {
   @Transform(optionalNumber)
   @IsNumber()
   radiusKm?: number;
+
+  @IsOptional()
+  search?: String;
 }

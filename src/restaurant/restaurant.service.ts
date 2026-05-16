@@ -327,12 +327,19 @@ export class RestaurantService {
       ? this.prisma.$queryRaw<RestaurantRow[]>`
           SELECT ${this.restaurantSelectSql()}
           FROM "Restaurant"
+          WHERE "isVerified" = true
+          ${
+            query.search ? Prisma.sql` AND "name" ILIKE ${`%${query.search}%`}` : Prisma.empty
+          }
           ORDER BY "createdAt" DESC;
         `
       : this.prisma.$queryRaw<RestaurantRow[]>`
           SELECT ${this.restaurantSelectSql()}
           FROM "Restaurant"
-          WHERE "isOpen" = ${query.isOpen}
+          WHERE "isOpen" = ${query.isOpen} AND "isVerified" = true
+          ${
+            query.search ? Prisma.sql` AND "name" ILIKE ${`%${query.search}%`}` : Prisma.empty
+          }
           ORDER BY "createdAt" DESC;
         `;
   }
@@ -346,12 +353,21 @@ export class RestaurantService {
         ? this.prisma.$queryRaw<RestaurantRow[]>`
             SELECT ${this.restaurantSelectSql(referencePoint)}
             FROM "Restaurant"
+            WHERE 
+              "isVerified" = true
+              ${
+                query.search ? Prisma.sql` AND "name" ILIKE ${`%${query.search}%`}` : Prisma.empty
+              }
+
             ORDER BY "distanceMeters" ASC, "createdAt" DESC;
           `
         : this.prisma.$queryRaw<RestaurantRow[]>`
             SELECT ${this.restaurantSelectSql(referencePoint)}
             FROM "Restaurant"
-            WHERE "isOpen" = ${query.isOpen}
+            WHERE "isOpen" = ${query.isOpen} AND "isVerified" = true               
+            ${
+              query.search ? Prisma.sql` AND "name" ILIKE ${`%${query.search}%`}` : Prisma.empty
+            }
             ORDER BY "distanceMeters" ASC, "createdAt" DESC;
           `;
     }
@@ -362,11 +378,15 @@ export class RestaurantService {
       ? this.prisma.$queryRaw<RestaurantRow[]>`
           SELECT ${this.restaurantSelectSql(referencePoint)}
           FROM "Restaurant"
-          WHERE ST_DWithin(
+          WHERE             
+          ST_DWithin(
             "location"::geography,
             ST_SetSRID(ST_MakePoint(${referencePoint.longitude}, ${referencePoint.latitude}), 4326)::geography,
             ${radiusMeters}
           )
+          ${
+            query.search ? Prisma.sql` AND "name" ILIKE ${`%${query.search}%`}` : Prisma.empty
+          }
           ORDER BY "distanceMeters" ASC, "createdAt" DESC;
         `
       : this.prisma.$queryRaw<RestaurantRow[]>`
@@ -374,6 +394,9 @@ export class RestaurantService {
           FROM "Restaurant"
           WHERE
             "isOpen" = ${query.isOpen}
+            ${
+              query.search ? Prisma.sql` AND "name" ILIKE ${`%${query.search}%`}` : Prisma.empty
+            }
             AND ST_DWithin(
               "location"::geography,
               ST_SetSRID(ST_MakePoint(${referencePoint.longitude}, ${referencePoint.latitude}), 4326)::geography,

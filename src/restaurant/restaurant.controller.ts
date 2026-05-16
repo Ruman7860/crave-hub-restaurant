@@ -26,11 +26,11 @@ import { RestaurantService } from './restaurant.service';
 
 @Controller('api/restaurant')
 @UseGuards(JwtAuthGuard, RolesGuard)
-@Roles('SELLER')
 export class RestaurantController {
   constructor(private readonly restaurantService: RestaurantService) { }
 
   @Post()
+  @Roles('SELLER')
   @UseInterceptors(FilesInterceptor('images', 10))
   create(
     @CurrentUser() user: AuthUser,
@@ -42,6 +42,7 @@ export class RestaurantController {
   }
 
   @Get()
+  @Roles('SELLER','CUSTOMER')
   findAll(
     @Query() query: RestaurantQueryDto,
     @Headers('authorization') authorization?: string,
@@ -50,6 +51,7 @@ export class RestaurantController {
   }
 
   @Get('me')
+  @Roles('SELLER')
   findMine(
     @CurrentUser() user: AuthUser,
     @Headers('authorization') authorization?: string,
@@ -58,6 +60,7 @@ export class RestaurantController {
   }
 
   @Get(':id')
+  @Roles('SELLER','CUSTOMER')
   findOne(
     @Param('id') id: string,
     @Headers('authorization') authorization?: string,
@@ -66,6 +69,7 @@ export class RestaurantController {
   }
 
   @Patch(':id')
+  @Roles('SELLER')
   @UseInterceptors(FilesInterceptor('images', 10))
   update(
     @Param('id') id: string,
@@ -84,6 +88,7 @@ export class RestaurantController {
   }
 
   @Delete(':id')
+  @Roles('SELLER')
   remove(@Param('id') id: string, @CurrentUser() user: AuthUser) {
     return this.restaurantService.remove(id, user);
   }

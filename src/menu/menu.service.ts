@@ -81,6 +81,37 @@ export class MenuService {
     };
   }
 
+  async findByRestaurant(restaurantId: string, authorization?: string) {
+    const restaurant = await this.prisma.restaurant.findUnique({
+      where: { id: restaurantId },
+      select: { id: true, isVerified: true },
+    });
+
+    if (!restaurant || !restaurant.isVerified) {
+      throw new NotFoundException('Restaurant not found');
+    }
+
+    const [categories, items] = await Promise.all([
+      this.prisma.menuCategory.findMany({
+        where: { restaurantId },
+        orderBy: [{ displayOrder: 'asc' }, { createdAt: 'asc' }],
+      }),
+      this.prisma.menuItem.findMany({
+        where: { restaurantId },
+        include: { category: true },
+        orderBy: [{ displayOrder: 'asc' }, { createdAt: 'desc' }],
+      }),
+    ]);
+
+    return {
+      restaurantId,
+      categories,
+      items: await Promise.all(
+        items.map((item) => this.withPresignedImage(this.toMenuItemResponse(item), authorization)),
+      ),
+    };
+  }
+
   async createCategory(user: AuthUser, dto: CreateMenuCategoryDto) {
     const restaurant = await this.getSellerRestaurant(user.id);
     const displayOrder =

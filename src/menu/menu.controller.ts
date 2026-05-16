@@ -26,11 +26,11 @@ import { MenuService } from './menu.service';
 
 @Controller('api/menu')
 @UseGuards(JwtAuthGuard, RolesGuard)
-@Roles('SELLER')
 export class MenuController {
   constructor(private readonly menuService: MenuService) {}
 
   @Get()
+  @Roles('SELLER')
   findMine(
     @CurrentUser() user: AuthUser,
     @Headers('authorization') authorization?: string,
@@ -38,7 +38,17 @@ export class MenuController {
     return this.menuService.findMine(user, authorization);
   }
 
+  @Get('restaurant/:restaurantId')
+  @Roles('CUSTOMER', 'SELLER')
+  findByRestaurant(
+    @Param('restaurantId') restaurantId: string,
+    @Headers('authorization') authorization?: string,
+  ) {
+    return this.menuService.findByRestaurant(restaurantId, authorization);
+  }
+
   @Post('categories')
+  @Roles('SELLER')
   createCategory(
     @CurrentUser() user: AuthUser,
     @Body() payload: CreateMenuCategoryDto,
@@ -47,6 +57,7 @@ export class MenuController {
   }
 
   @Patch('categories/:id')
+  @Roles('SELLER')
   updateCategory(
     @Param('id') id: string,
     @CurrentUser() user: AuthUser,
@@ -56,11 +67,13 @@ export class MenuController {
   }
 
   @Delete('categories/:id')
+  @Roles('SELLER')
   removeCategory(@Param('id') id: string, @CurrentUser() user: AuthUser) {
     return this.menuService.removeCategory(id, user);
   }
 
   @Post('items')
+  @Roles('SELLER')
   @UseInterceptors(FileInterceptor('image'))
   createItem(
     @CurrentUser() user: AuthUser,
@@ -72,6 +85,7 @@ export class MenuController {
   }
 
   @Get('items/:id')
+  @Roles('SELLER')
   findItem(
     @Param('id') id: string,
     @CurrentUser() user: AuthUser,
@@ -81,6 +95,7 @@ export class MenuController {
   }
 
   @Patch('items/:id')
+  @Roles('SELLER')
   @UseInterceptors(FileInterceptor('image'))
   updateItem(
     @Param('id') id: string,
@@ -93,6 +108,7 @@ export class MenuController {
   }
 
   @Delete('items/:id')
+  @Roles('SELLER')
   removeItem(@Param('id') id: string, @CurrentUser() user: AuthUser) {
     return this.menuService.removeItem(id, user);
   }
