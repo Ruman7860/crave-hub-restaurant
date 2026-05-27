@@ -7,8 +7,7 @@ import { PrismaClient } from '../generated/prisma/client';
 @Injectable()
 export class PrismaService
   extends PrismaClient
-  implements OnModuleInit, OnModuleDestroy
-{
+  implements OnModuleInit, OnModuleDestroy {
   constructor(private config: ConfigService) {
     const databaseUrl = config.get<string>('DATABASE_URL');
 
