@@ -39,6 +39,7 @@ export class OutboxService {
 
   @Interval(5000)
   async processOutbox() {
+    this.logger.log('Processing outbox events initiated.')
     if (this.processing) return;
     this.processing = true;
 
@@ -52,7 +53,10 @@ export class OutboxService {
         LIMIT 20;
       `;
 
-      if (events.length === 0) return;
+      if (events.length === 0) {
+        this.logger.log('No outbox events found.');
+        return;
+      }
 
       this.logger.log(`Processing ${events.length} outbox event(s)`);
 

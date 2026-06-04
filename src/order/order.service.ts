@@ -119,6 +119,7 @@ export class OrderService {
   ) {}
 
   async checkout(user: AuthUser, dto: CheckoutDto) {
+    console.log("DTO->", dto);
     // 1. Fetch cart with restaurant data
     const [cart] = await this.prisma.$queryRaw<CartRow[]>`
       SELECT
@@ -151,6 +152,8 @@ export class OrderService {
       WHERE ci."cartId" = ${cart.id};
     `;
 
+    console.log("Cart Items => ", cartItems);
+
     if (cartItems.length === 0) {
       throw new BadRequestException('Cart is empty');
     }
@@ -158,6 +161,7 @@ export class OrderService {
     // 4. Validate all items available
     const unavailableItems = cartItems.filter((item) => !item.isAvailable);
     if (unavailableItems.length > 0) {
+      console.log("Unavailable Items => ", unavailableItems);
       throw new BadRequestException(
         `Some items are unavailable: ${unavailableItems.map((i) => i.name).join(', ')}`,
       );
@@ -168,25 +172,32 @@ export class OrderService {
       (sum, item) => sum + this.toNumber(item.price) * item.quantity,
       0,
     );
+    console.log("Item Total => ", itemTotal);
     const discountedSubtotal = cartItems.reduce(
       (sum, item) =>
         sum +
         (item.discountedPrice !== null
           ? this.toNumber(item.discountedPrice)
           : this.toNumber(item.price)) *
-          item.quantity,
+        item.quantity,
       0,
     );
+    console.log("Discounted Subtotal => ", discountedSubtotal);
     const discount = itemTotal - discountedSubtotal;
+    console.log("Discount => ", discount);
     const deliveryFee =
       discountedSubtotal === 0 || discountedSubtotal > 499 ? 0 : 39;
+    console.log("Delivery Fee => ", deliveryFee);
     const platformFee = discountedSubtotal === 0 ? 0 : 6;
+    console.log("Platform Fee => ", platformFee);
     const taxes =
       discountedSubtotal === 0
         ? 0
         : Math.round(discountedSubtotal * 0.05);
+    console.log("Taxes => ", taxes);
     const totalAmount =
       discountedSubtotal + deliveryFee + platformFee + taxes;
+    console.log("Total Amount => ", totalAmount);
 
     // 6. Fetch address
     const [address] = await this.prisma.$queryRaw<AddressRow[]>`
@@ -197,8 +208,11 @@ export class OrderService {
     `;
 
     if (!address) {
+      this.logger.log("Address not found => ", address);
       throw new NotFoundException('Delivery address not found');
     }
+
+    this.logger.log("Address found => ", address);
 
     // 8. Generate orderId
     const orderId = randomUUID();
@@ -235,6 +249,8 @@ export class OrderService {
             : null,
       })),
     });
+
+    console.log("Outbox Payload => ", outboxPayload);
 
     await this.prisma.$executeRawUnsafe(`
       BEGIN;
@@ -300,14 +316,22 @@ export class OrderService {
       );
 
       if (!response.ok) {
+        console.log("payment service failed")
         const errorBody = await response.text();
         this.logger.error(
           `Payment service responded with ${response.status}: ${errorBody}`,
         );
       } else {
-        paymentDetails = await response.json();
+        const data = await response.json();
+
+        console.log(
+          "payment service successful",
+          JSON.stringify(data)
+        );
+
+        paymentDetails = data;
       }
-    } catch (error) {
+    } catch (error: any) {
       this.logger.error(`Failed to call payment service: ${error.message}`);
     }
 

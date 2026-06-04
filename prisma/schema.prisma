@@ -394,6 +394,7 @@ model OutboxEvent {
   processedAt DateTime?
 
   createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
   @@index([status])
   @@index([eventType])
